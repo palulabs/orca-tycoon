@@ -4,7 +4,7 @@ export {}
 export type StaffState = 'working' | 'monitoring' | 'waiting' | 'blocked' | 'done' | 'idle'
 
 /** The selectable office layout; Dark is an appearance attribute, not a layout. */
-export type OfficeLayout = 'brick' | 'loft'
+export type OfficeLayout = 'brick' | 'loft' | 'compact'
 
 /** Persisted panel appearance, split so every layout can be rendered in either appearance. */
 export type OfficeAppearance = { layout: OfficeLayout; dark: boolean }
@@ -58,9 +58,16 @@ export type Desk = {
   org: string | null
   /** Set when an automation made this workspace: its name, or null when Orca only says one did. */
   automation: { name: string | null } | null
+  /** A bot's home, seated as an agent in the `[Bots]` office: Orca cannot bring it to the front. */
+  botHome?: boolean
 }
 
-export type Floor = { repo: string; desks: Desk[] }
+export type Floor = {
+  repo: string
+  desks: Desk[]
+  /** A room of its own, first on the floor, never shared with a small team: the `[Bots]` office. */
+  ownRoom?: boolean
+}
 
 /**
  * How a bot shows: an agent's state, 'watching' when its own chat is quiet but a desk it runs is
@@ -106,8 +113,9 @@ export type SwitchOutcome = { ok: true; via: 'terminal' | 'worktree' } | { ok: f
 
 declare module 'orca' {
   interface PluginRequests {
-    /** Every workspace with its agents and their subagents, grouped by project. */
-    'office.snapshot': { output: OfficeSnapshot }
+    /** Every workspace with its agents and their subagents, grouped by project; `bots` picks how
+     *  Orca's bots show: in rooms of their own (the default), as agents in `[Bots]`, or not at all. */
+    'office.snapshot': { input?: { bots?: 'rooms' | 'agents' | 'hidden' }; output: OfficeSnapshot }
     /** Brings an agent to the front in Orca: its terminal tab, or its worktree for a Chat UI session. */
     'office.switch': { input: { paneKey: string; environment?: string | null }; output: SwitchOutcome }
   }

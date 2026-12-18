@@ -577,6 +577,83 @@ test("a bot's desks leave their project for the bot, sleeping ones too, and keep
   assert.equal(bot.line, "I'm keeping an eye on 2 desks")
 })
 
+test('with bots hidden, the desks a bot runs stay with their projects and the bot is gone', () => {
+  const raw = {
+    result: {
+      worktrees: [
+        home('Chief of Stack', [chat('idle')]),
+        { worktreeId: 'w1', repo: 'web', displayName: 'WEB-160', bot: 'Chief of Stack', agents: [{ paneKey: 'p1', state: 'working' }] },
+        { worktreeId: 'w2', repo: 'docs', displayName: 'DOC-12', bot: 'Chief of Stack', agents: [] },
+        { worktreeId: 'w4', repo: 'web', displayName: 'WEB-171', agents: [{ paneKey: 'p4', state: 'working' }] },
+        // a bot's busy desk now brings its project, sleeping worktrees and all
+        { worktreeId: 'w5', repo: 'api', displayName: 'API-1', bot: 'Chief of Stack', agents: [{ paneKey: 'p5', state: 'waiting' }] },
+        { worktreeId: 'w6', repo: 'api', displayName: 'API-2', agents: [] }
+      ]
+    }
+  }
+  const snap = toSnapshot(raw, 1, [], { bots: 'hidden' })
+  assert.deepEqual(snap.bots, [])
+  // the bot's home is never a desk; docs has nobody at work, so it stays off the floor
+  assert.deepEqual(snap.floors.map((f) => [f.repo, f.desks.map((d) => d.id)]), [
+    ['api', ['w5', 'w6']],
+    ['web', ['w1', 'w4']]
+  ])
+  for (const desk of snap.floors.flatMap((f) => f.desks)) assert.equal(desk.bot, null)
+  // asked for, or asked about nothing or something unknown, the bots have their rooms as before
+  assert.equal(toSnapshot(raw, 1, [], { bots: 'rooms' }).bots.length, 1)
+  assert.equal(toSnapshot(raw, 1).bots.length, 1)
+  assert.equal(toSnapshot(raw, 1, [], { bots: 'nope' as any }).bots.length, 1)
+})
+
+test('bots as agents keep their names apart by server, and a home naming no bot stays out', () => {
+  const triageHere = home('Triage', [chat('working')])
+  const triageThere = home('Triage', [chat('idle')])
+  const nameless = { ...home('x', [chat('idle')]), worktreeId: 'folder:nameless', bot: undefined, displayName: 'Mystery' }
+  const snap = toSnapshot({ result: { worktrees: [triageHere, nameless] } }, 1, [{ environment: 'vm', raw: { result: { worktrees: [triageThere] } } }] as any, {
+    bots: 'agents'
+  })
+  // each agent's nameplate is its bot's name, not the first word of its chat as for a shared name
+  assert.deepEqual(snap.floors.map((f) => f.desks.map((d) => [d.id, d.staff[0].label])), [[['folder:Triage', 'Triage'], ['vm|folder:Triage', 'Triage']]])
+})
+
+test('bots as agents sit at desks of their own in the [Bots] office, their desks with their projects', () => {
+  const raw = {
+    result: {
+      worktrees: [
+        home('Chief of Stack', [chat('working')]),
+        home('Triage', []),
+        { worktreeId: 'w1', repo: 'web', displayName: 'WEB-160', bot: 'Chief of Stack', agents: [{ paneKey: 'p1', state: 'working' }] },
+        { worktreeId: 'w4', repo: 'web', displayName: 'WEB-171', agents: [] },
+        // a project of that name stays a project of its own
+        { worktreeId: 'w7', repo: 'Bots', displayName: 'BOT-1', agents: [{ paneKey: 'p7', state: 'idle' }] }
+      ]
+    }
+  }
+  const snap = toSnapshot(raw, 1, [], { bots: 'agents' })
+  assert.deepEqual(snap.bots, [])
+  assert.deepEqual(snap.floors.map((f) => [f.repo, f.desks.map((d) => d.id)]), [
+    ['[Bots]', ['folder:Chief of Stack', 'folder:Triage']],
+    ['Bots', ['w7']],
+    ['web', ['w1', 'w4']]
+  ])
+  // the bots' office keeps a room to itself; a project never asks for one
+  assert.deepEqual(snap.floors.map((f) => f.ownRoom === true), [true, false, false])
+  const [chief, triage] = snap.floors[0].desks
+  // its nameplate is its name, cut short as any workspace's is
+  assert.equal(chief.label, 'Chief')
+  assert.equal(chief.name, 'Chief of Stack')
+  assert.equal(chief.bot, null)
+  assert.deepEqual(chief.staff.map((s) => s.state), ['working'])
+  // a sleeping bot keeps its desk while another bot works, as a sleeping worktree does
+  assert.deepEqual(triage.staff, [])
+  // Orca cannot bring a bot's home to the front, so the panel offers no Open in Orca there
+  assert.equal(chief.botHome, true)
+  assert.equal(snap.floors[2].desks[0].botHome, undefined)
+  // with no bot at work the office stays shut, like a project nobody works in
+  const quiet = { result: { worktrees: [home('Triage', []), raw.result.worktrees[3]] } }
+  assert.deepEqual(toSnapshot(quiet, 1, [], { bots: 'agents' }).floors, [])
+})
+
 test('a bot shows its most urgent chat, and keeps an eye on a single busy desk by its nameplate', () => {
   const desk = (state: string) => ({ label: 'WEB-151', staff: [{ state, label: 'WEB-151' }] }) as any
   const staff = (state: string, line = state) => ({ state, line, said: null, task: null, since: 0 }) as any

@@ -56,9 +56,9 @@ import {
   breakWalk,
   coordinatorSeated,
   coordinatorWalk,
+  DESK_STAYS,
   deskStayLabel,
   deskStayOf,
-  nextDeskStay,
   onTheMove,
   routePlanner,
   staysAtDesk,
@@ -67,6 +67,22 @@ import {
   walkGrid,
   walkerShown
 } from './walking.js'
+import { appearanceOf, darkFor, orcaIsDark, savedAppearance } from './appearance.js'
+import {
+  COMPACT_SCALE,
+  TWEEN_MS,
+  atWork,
+  compactAt,
+  compactBotBox,
+  compactSeatBox,
+  compactSpecBox,
+  compactTargets,
+  drawCompact,
+  layoutCompact,
+  noteBadges,
+  retarget,
+  settle
+} from './compact.js'
 
 const POLL_MS = 3000
 const FRAME_MS = 125
@@ -147,32 +163,36 @@ const dpr = () => window.devicePixelRatio || 1
 
 // The layout and appearance are independent choices. Dark is persisted separately so it can be
 // applied to either layout without changing it.
-const LAYOUTS = ['brick', 'loft']
+const LAYOUTS = ['brick', 'loft', 'compact']
 const THEME_KEY = 'office-tycoon.theme' // kept for compatibility: this key now stores the layout
 const DARK_KEY = 'office-tycoon.dark'
 const RENAMED = { classic: 'brick', dollhouse: 'loft', orbital: 'loft' } // what the layouts were called before
 let layoutTheme = 'loft' // a saved choice wins; a new viewer starts in the loft
-let dark = false
+// Light or dark follows Orca until the viewer picks one with the switch (see appearance.js).
+let appearance = 'orca'
+let orcaDark = orcaIsDark(document.documentElement, globalThis.matchMedia?.bind(globalThis))
 try {
   const saved = localStorage.getItem(THEME_KEY)
   if (saved === 'dark') {
     // Older releases stored Dark as a layout. Migrate it to the default layout plus the attribute.
     layoutTheme = 'loft'
-    dark = true
+    appearance = 'dark'
     localStorage.setItem(THEME_KEY, layoutTheme)
     localStorage.setItem(DARK_KEY, 'true')
   } else {
     const name = RENAMED[saved] ?? saved
     if (LAYOUTS.includes(name)) layoutTheme = name
-    dark = localStorage.getItem(DARK_KEY) === 'true'
+    appearance = appearanceOf(localStorage.getItem(DARK_KEY))
   }
 } catch {
   // no storage in this frame: use the defaults for this session
 }
+let dark = darkFor(appearance, orcaDark)
 const loft = () => layoutTheme === 'loft'
+const compact = () => layoutTheme === 'compact'
 
 // How long an agent that just finished stays at its desk before it walks to the commons, in
-// seconds. The button beside the appearance switch cycles the choices; the pick is kept.
+// seconds. Picked in Settings; the pick is kept.
 const STAY_KEY = 'office-tycoon.desk-stay'
 let deskStay = deskStayOf(null)
 try {
@@ -191,18 +211,59 @@ try {
   // no storage in this frame: every desk shows this session
 }
 
-/** The office as drawn: with Hide sleeping on, only desks with an agent, and teams that keep one. */
+// The status line under the title: on by default, and a viewer who turns it off keeps it off.
+const STATS_KEY = 'office-tycoon.stats'
+let showStats = true
+try {
+  showStats = localStorage.getItem(STATS_KEY) !== 'hidden'
+} catch {
+  // no storage in this frame: shown this session
+}
+
+// How Orca's bots show: in rooms of their own (the default), as ordinary agents in the [Bots]
+// office, or not at all; out of their rooms the desks they run stay with their projects. The worker
+// draws the office each way (see BotsMode in worker.ts); the pick is kept.
+const BOTS_KEY = 'office-tycoon.bots'
+const BOTS_MODES = ['rooms', 'agents', 'hidden']
+const BOTS_NOTES = {
+  rooms: 'Each bot has a room of its own, with the desks it runs.',
+  agents: 'Each bot is an agent at a desk in the [Bots] office; the desks it runs sit with their projects.',
+  hidden: 'No bots; the desks they run sit with their projects.'
+}
+let botsMode = 'rooms'
+try {
+  const saved = localStorage.getItem(BOTS_KEY)
+  if (BOTS_MODES.includes(saved)) botsMode = saved
+} catch {
+  // no storage in this frame: bots have their rooms this session
+}
+
+// Bots seated as agents that the viewer turned off, one by one, by their desk's id (their home
+// folder's, the same while the bot lives); kept.
+const HIDDEN_BOTS_KEY = 'office-tycoon.hidden-bots'
+let hiddenBots = new Set()
+try {
+  const saved = JSON.parse(localStorage.getItem(HIDDEN_BOTS_KEY) ?? '[]')
+  if (Array.isArray(saved)) hiddenBots = new Set(saved.filter((id) => typeof id === 'string'))
+} catch {
+  // no storage in this frame, or nothing readable saved: every bot shows this session
+}
+
+/**
+ * The office as drawn: without the bots turned off one by one, and with Hide sleeping on only desks
+ * with an agent; a team left with no desk leaves the floor.
+ */
 function shown(snap) {
-  if (!hideSleeping || !snap) return snap
-  const awake = (desks) => desks.filter((d) => d.staff.length > 0)
+  if (!snap || (!hideSleeping && hiddenBots.size === 0)) return snap
+  const keep = (d) => !(d.botHome && hiddenBots.has(d.id)) && (!hideSleeping || d.staff.length > 0)
   return {
     ...snap,
-    floors: snap.floors.map((f) => ({ ...f, desks: awake(f.desks) })).filter((f) => f.desks.length > 0),
-    bots: (snap.bots ?? []).map((b) => ({ ...b, desks: awake(b.desks) }))
+    floors: snap.floors.map((f) => ({ ...f, desks: f.desks.filter(keep) })).filter((f) => f.desks.length > 0),
+    bots: hideSleeping ? (snap.bots ?? []).map((b) => ({ ...b, desks: b.desks.filter((d) => d.staff.length > 0) })) : snap.bots
   }
 }
 
-// The coordinator: one bot, picked in the header, that gets a room of its own and walks the floor.
+// The coordinator: one bot, picked in Settings, that gets a room of its own and walks the floor.
 // Kept by its id, so it is the panel's choice and never a name built into the code.
 const COORD_KEY = 'office-tycoon.coordinator'
 let coordinatorPick = null
@@ -219,10 +280,11 @@ function applyDark() {
 }
 applyDark()
 
-// Christmas dresses either look from 15 Nov through 1 Jan: the tree button shows only then, on by
-// default, and a viewer who turns it off keeps it off.
+// Christmas dresses either look from 15 Nov through 1 Jan: its switch in Settings shows only then,
+// on by default, and a viewer who turns it off keeps it off.
 const FESTIVE_KEY = 'office-tycoon.christmas'
 const festiveSwitch = document.getElementById('christmas')
+const seasonBox = document.getElementById('season')
 let festivePick = null // 'on' or 'off' once the viewer has pressed the button
 try {
   festivePick = localStorage.getItem(FESTIVE_KEY)
@@ -232,14 +294,12 @@ try {
 function applySeason() {
   const season = inChristmasSeason()
   setFestive(season && festivePick !== 'off')
-  if (festiveSwitch) {
-    festiveSwitch.hidden = !season
-    festiveSwitch.querySelector('button')?.setAttribute('aria-pressed', String(festive()))
-  }
+  if (seasonBox) seasonBox.hidden = !season
+  festiveSwitch?.setAttribute('aria-checked', String(festive()))
 }
 applySeason()
 setInterval(applySeason, 60_000) // an office left open crosses into or out of the season
-festiveSwitch?.querySelector('button')?.addEventListener('click', () => {
+festiveSwitch?.addEventListener('click', () => {
   festivePick = festive() ? 'off' : 'on'
   try {
     localStorage.setItem(FESTIVE_KEY, festivePick)
@@ -261,6 +321,16 @@ const botKey = (bot) => `${BOT_KEY}${bot.id}`
 /** The bot a key belongs to, when it is a bot's. */
 const botOf = (key) => (key?.startsWith(BOT_KEY) ? shownBots.find((b) => b.id === key.slice(BOT_KEY.length)) ?? null : null)
 const colorsOf = (bot) => botPalette.get(bot.id) ?? { body: '#e0786c', belly: '#eb9a8f' }
+// A row's badge of who is out in Compact, picked like a seat: its key, and the row a key names.
+const OUT_KEY = 'out:'
+const outKey = (room) => `${OUT_KEY}${room.id}`
+/** A subagent on its line under its agent in Compact, by its key (`seat key|specialist id`). */
+const specAt = (key) => (layout.compact && key ? layout.specs.find((sp) => sp.key === key) ?? null : null)
+const outOf = (key) => (key?.startsWith(OUT_KEY) && layout.compact ? layout.rooms.find((r) => r.badge && outKey(r) === key) ?? null : null)
+// Compact's fades and slides (see retarget in compact.js), and its badges' last counts for their bump.
+const compactAnim = new Map()
+const compactBumps = new Map()
+const tweenMs = TWEEN_MS
 /** The coordinator's id when that bot is in the snapshot, else null. */
 const coordinatorId = () => (coordinatorPick && (snapshot?.bots ?? []).some((b) => b.id === coordinatorPick) ? coordinatorPick : null)
 
@@ -407,7 +477,13 @@ function computeLayout(cssW, scale, corridor = GAP) {
     ...botPlans,
     ...(snapshot?.floors ?? [])
       .map((floor) => planOf(floor))
-      .sort((a, b) => seatCount(b.floor) - seatCount(a.floor) || a.floor.repo.localeCompare(b.floor.repo))
+      // a team with a room of its own (the [Bots] office) comes first, as in the loft
+      .sort(
+        (a, b) =>
+          Number(b.floor.ownRoom === true) - Number(a.floor.ownRoom === true) ||
+          seatCount(b.floor) - seatCount(a.floor) ||
+          a.floor.repo.localeCompare(b.floor.repo)
+      )
   ]
   // Open areas need not line up: each one goes into the column that is shortest so far, and a
   // full-width team starts below everything placed before it.
@@ -574,6 +650,7 @@ function fitLayout() {
   const cssH = Math.floor(box.height)
   const perPx = Number.isInteger(dpr()) ? dpr() : 1 // scale steps per CSS pixel
   if (loft()) return fitLoft(cssW, cssH, perPx)
+  if (compact()) return fitCompact(cssW, cssH)
   const minScale = cssW >= 300 ? 3 : 2
   // The building at this scale, stretched to the panel's bottom; null when it is too tall as it is.
   const fill = (scale) => {
@@ -619,6 +696,28 @@ function fitLoft(cssW, cssH, perPx) {
   return layoutLoft(snapshot, cssW - SCROLLBAR, minScale, helpers, Math.floor(cssH / minScale), bots)
 }
 
+/** Whether an agent is at work in Compact: not done or idle, or just finished and still at its desk. */
+function inRow(seat) {
+  const now = Date.now()
+  // one that finished since the last snapshot has not been noted yet (noteChanges runs after the
+  // layout): it finished now, so it stays at its desk instead of going and coming straight back
+  const prev = lastState.get(seat.key)
+  const finished = doneAt.get(seat.key) ?? (primed && seat.staff.state === 'done' && prev && prev !== 'done' ? now : undefined)
+  return atWork(seat.staff.state, staysAtDesk(finished, now, deskStay))
+}
+
+/** The list at its one scale, as tall as its rows; when it scrolls, room for the scrollbar across. */
+function fitCompact(cssW, cssH) {
+  const helpers = { families, familySeats, activeSpecialists, inRow, label: nameplate }
+  const fit = layoutCompact(snapshot, cssW, COMPACT_SCALE, helpers, shownBots)
+  return fit.artH * COMPACT_SCALE <= cssH ? fit : layoutCompact(snapshot, cssW - SCROLLBAR, COMPACT_SCALE, helpers, shownBots)
+}
+
+/** Lays the list out again when someone went out or came back in, as a desk stay ends. */
+function syncCompact() {
+  if (compact() && layout.compact && layout.seats.some((seat) => seat.inRow !== inRow(seat))) resize(false)
+}
+
 /**
  * Device rows for a canvas as tall as the panel. Its CSS height has to be a whole number of CSS
  * pixels: otherwise, at some pixel ratios (1.1, 1.25, 1.75), the browser shows it a hair short and
@@ -640,6 +739,12 @@ function wholeCss(rows) {
 function resize(paint = true) {
   layout = fitLayout()
   layout.dark = dark
+  if (layout.compact) {
+    // whoever came or went fades, the rest slide; the office as the panel opens is drawn in place
+    const now = Date.now()
+    retarget(compactAnim, compactTargets(layout), now, { instant: !scenePrimed, ms: tweenMs })
+    noteBadges(compactBumps, layout, scenePrimed ? now : -Infinity)
+  }
   const w = Math.round(layout.artW * layout.scale * dpr())
   const h = Math.round(layout.artH * layout.scale * dpr())
   // The floor takes the whole office's size, so the panel scrolls over it; the canvas is only as
@@ -1584,6 +1689,8 @@ function bubbleAnchor(key) {
   }
   const v = visitors.get(key)
   if (v) return { x: v.x + 4, y: v.mode === 'seated' ? v.y + 2 : v.y - 1 }
+  const sp = specAt(key)
+  if (sp) return { x: sp.x + 4, y: sp.y - 2 }
   const seat = layout.seats.find((u) => u.key === key)
   if (!seat) return null
   const w = walkers.get(seat.key)
@@ -1749,6 +1856,25 @@ function draw() {
     drawSelection()
     return
   }
+  if (compact()) {
+    artTransform()
+    drawCompact(ctx, layout, {
+      tick,
+      awake: awaitingTask,
+      carpet: (room) => (room.bot ? BOT_CARPET : pick(CARPETS, room.team)),
+      station: (head) => drawBrickStation(head, head.bot, true),
+      nameplate,
+      drawText,
+      selected,
+      anim: compactAnim,
+      now: Date.now(),
+      ms: tweenMs,
+      bumps: compactBumps,
+      festive: festive()
+    })
+    drawSelection()
+    return
+  }
   artTransform()
   const p = painter(ctx)
   drawBuilding(p)
@@ -1846,6 +1972,7 @@ function drawChiefName() {
 
 /** Where a bot is on screen, for clicks, its bubble and the selection frame: [x, y, w, h]. */
 function botBox(bot) {
+  if (layout.compact) return compactBotBox(layout, bot.id)
   const k = layout.coordinator
   if (k && k.bot.id === bot.id) {
     if (chief && !chiefSeated()) return loft() ? [chief.x - 3, chief.y + 1, 14, 15] : [chief.x - 2, chief.y + 4, 12, 12]
@@ -1863,7 +1990,9 @@ function botBox(bot) {
 function drawSelection() {
   const pickSeat = selected && seatOf(selected)
   const pickBot = selected && botOf(selected)
-  const frame = pickSeat ? seatBoxOf(pickSeat) : pickBot ? botBox(pickBot) : null
+  const pickOut = selected && outOf(selected)
+  const pickSpec = specAt(selected)
+  const frame = pickSpec ? compactSpecBox(pickSpec) : pickSeat ? seatBoxOf(pickSeat) : pickBot ? botBox(pickBot) : pickOut ? [pickOut.badge.x, pickOut.badge.y, pickOut.badge.w, pickOut.badge.h] : null
   if (frame) {
     artTransform()
     const [x, y, w, h] = frame
@@ -1888,7 +2017,7 @@ function drawSelection() {
     else if (b && b.until > now) drawBubble(anchor, b.text, b.kind)
   }
   const anchor = selected && bubbleAnchor(selected)
-  const waiting = pickBot ? pickBot.state === 'waiting' : !visitors.has(selected) && seatOf(selected)?.staff?.state === 'waiting'
+  const waiting = pickBot ? pickBot.state === 'waiting' : !visitors.has(selected) && !pickSpec && seatOf(selected)?.staff?.state === 'waiting'
   if (anchor) drawBubble(anchor, sayingOf(selected), waiting ? 'waiting' : 'speech')
 }
 
@@ -1966,7 +2095,7 @@ function seatFacts(seat) {
   return facts
 }
 
-/** "Bot", or "Coordinator" for the one picked in the header. */
+/** "Bot", or "Coordinator" for the one picked in Settings. */
 const botRole = (bot) => (bot.id === coordinatorId() ? 'Coordinator' : 'Bot')
 
 /** A bot's state and how long it has been in it. */
@@ -2007,11 +2136,37 @@ function botDetail(bot) {
   return lines
 }
 
+/** Who is out of a row in Compact, one line each; a click on one picks them, as at a desk. */
+function outDetail(room) {
+  const away = room.badge.away
+  const lines = [el('div', '', room.name), el('div', 'row', `${plural(away.length, 'agent')} out, done or idle`)]
+  for (const { key } of away) {
+    const seat = seatOf(key)
+    if (!seat) continue
+    const button = el('button', 'who', `${nameplate(seat)} · ${stateFor(seat.staff)}`)
+    button.type = 'button'
+    button.addEventListener('click', () => {
+      selected = key
+      opening = null
+      renderDetail()
+      draw()
+    })
+    lines.push(button)
+  }
+  return lines
+}
+
 function renderDetail() {
   const box = document.getElementById('detail')
   const bot = selected && botOf(selected)
   if (bot) {
     box.replaceChildren(...botDetail(bot))
+    box.hidden = false
+    return
+  }
+  const room = selected && outOf(selected)
+  if (room) {
+    box.replaceChildren(...outDetail(room))
     box.hidden = false
     return
   }
@@ -2025,7 +2180,9 @@ function renderDetail() {
   if (d.host) lines.push(el('div', 'row', `on ${d.host}`))
   for (const fact of seatFacts(seat)) lines.push(el('div', 'row', fact))
   for (const fact of deskOrigin(d)) lines.push(el('div', 'row', fact))
-  if (staff.id) {
+  // Orca cannot bring a bot's home to the front from the CLI yet, as in its room (see botDetail)
+  if (d.botHome) lines.push(el('div', 'row', "A bot's chat: open it from the bot in Orca"))
+  if (staff.id && !d.botHome) {
     const state = opening?.key === seat.key ? opening : null
     const button = el('button', 'open', state?.busy ? 'Opening...' : 'Open in Orca')
     button.type = 'button'
@@ -2089,6 +2246,7 @@ function apply(next) {
   shownBots = botsOnFloor(snapshot)
   botPalette = botColors(shownBots)
   renderCoordinator()
+  renderBotAgents()
   // Establish the new layout before updating the sidebar text. The final resize below measures
   // the office after those DOM changes, so a snapshot cannot cause one paint at the old height and
   // another after #stats or #message changes the flex layout.
@@ -2100,6 +2258,8 @@ function apply(next) {
   } else showMessage(null)
   resize(false)
   noteChanges()
+  // one that just finished stays at its desk: noteChanges has only now seen it finish
+  syncCompact()
   draw()
   refreshCard()
 }
@@ -2119,6 +2279,8 @@ function onPalu(ax, ay) {
 
 /** The seat a key belongs to: its own, or the desk a specialist is visiting. */
 function seatOf(key) {
+  const sp = specAt(key)
+  if (sp) return sp.seat
   const seatKey = visitors.has(key) ? key.slice(0, key.lastIndexOf('|')) : key
   return layout.seats.find((u) => u.key === seatKey) ?? null
 }
@@ -2127,7 +2289,7 @@ function seatOf(key) {
 function sayingOf(key) {
   const bot = botOf(key)
   if (bot) return bot.line
-  const v = visitors.get(key)
+  const v = visitors.get(key) ?? specAt(key)
   if (v) return v.spec.task ?? `${v.spec.role ?? 'specialist'}, on it`
   const staff = seatOf(key)?.staff
   return staff ? staff.line ?? staff.said ?? STATE_LABEL[staff.state] : ''
@@ -2135,11 +2297,16 @@ function sayingOf(key) {
 
 /** The box that is a seat on screen, for clicks and the selection frame. */
 function seatBoxOf(seat) {
+  if (layout.compact) return compactSeatBox(layout, seat)
   return loft() ? loftGeometry.seatBox(seat) : [seat.x, seat.y, SEAT_W, SEAT_H + LABEL_H]
 }
 
 /** Who is under the point: a person first, wherever they are, then a desk. */
 function whoAt(ax, ay) {
+  if (layout.compact) {
+    const hit = compactAt(layout, ax, ay)
+    return hit?.seat?.key ?? hit?.spec?.key ?? (hit?.bot ? botKey(hit.bot) : hit?.out ? outKey(hit.out) : null)
+  }
   const inBox = ([x, y, w, h]) => ax >= x && ax < x + w && ay >= y && ay < y + h
   const people = []
   for (const [key, v] of visitors) {
@@ -2172,7 +2339,7 @@ let cardSig = null
 /** The hover card for whoever is under the pointer: a title and lines of text, or null. */
 function cardAt(ax, ay) {
   const key = whoAt(ax, ay)
-  const visitor = key && visitors.get(key)
+  const visitor = key && (visitors.get(key) ?? specAt(key))
   if (visitor) {
     const { spec } = visitor
     const host = seatOf(key)
@@ -2196,6 +2363,13 @@ function cardAt(ax, ay) {
     const lines = [where, ...seatFacts(seat), ...deskOrigin(d)]
     if (staff.said) lines.push(`"${staff.said}"`)
     return { key, title: staff.name || staff.label || d.name, lines }
+  }
+  const room = key && outOf(key)
+  if (room) {
+    const away = room.badge.away.map(({ key: k }) => seatOf(k)).filter(Boolean)
+    const lines = away.slice(0, 8).map((u) => `${nameplate(u)} · ${stateLabel(u.staff.state)}`)
+    if (away.length > 8) lines.push(`and ${away.length - 8} more`)
+    return { key, title: `${room.name}: ${away.length} out`, lines }
   }
   if (onPalu(ax, ay)) return { key: 'palu', title: 'Palú', lines: ['The office dog. A pat wakes him up.'] }
   return null
@@ -2261,6 +2435,20 @@ canvas.addEventListener('click', (event) => {
   draw()
 })
 
+/** Everyone is placed afresh in the next office drawn, nobody walks across, nothing stays picked. */
+function placeAfresh() {
+  walkers.clear()
+  visitors.clear()
+  assigned.clear()
+  palu = null
+  chief = null
+  scenePrimed = false
+  selected = null
+  opening = null
+  compactAnim.clear()
+  compactBumps.clear()
+}
+
 /** Switches the layout: everyone is placed afresh in the new office, nobody walks across. */
 function setLayout(next) {
   if (!LAYOUTS.includes(next) || next === layoutTheme) return
@@ -2270,34 +2458,36 @@ function setLayout(next) {
   } catch {
     // kept for this session only
   }
-  walkers.clear()
-  visitors.clear()
-  assigned.clear()
-  palu = null
-  chief = null
-  scenePrimed = false
-  selected = null
-  opening = null
+  placeAfresh()
   renderThemes()
   renderDetail()
   hideCard()
   resize()
 }
 
-function setDark(next) {
-  const value = next === true || next === 'true'
-  if (value === dark) return
-  dark = value
+function setAppearance(next) {
+  appearance = next
   try {
-    localStorage.setItem(DARK_KEY, String(dark))
+    const saved = savedAppearance(appearance)
+    if (saved === null) localStorage.removeItem(DARK_KEY)
+    else localStorage.setItem(DARK_KEY, saved)
   } catch {
     // kept for this session only
   }
-  applyDark()
+  showAppearance()
+}
+
+/** Draws the office in the look the choice and Orca's appearance call for, if that changed. */
+function showAppearance() {
+  const next = darkFor(appearance, orcaDark)
+  if (next !== dark) {
+    dark = next
+    applyDark()
+    renderDetail()
+    layout.dark = dark
+    draw()
+  }
   renderThemes()
-  renderDetail()
-  layout.dark = dark
-  draw()
 }
 
 function setHideSleeping(next) {
@@ -2323,51 +2513,151 @@ function setDeskStay(next) {
   renderThemes()
 }
 
+function setShowStats(next) {
+  showStats = next
+  try {
+    if (showStats) localStorage.removeItem(STATS_KEY)
+    else localStorage.setItem(STATS_KEY, 'hidden')
+  } catch {
+    // kept for this session only
+  }
+  // the office takes the room the line leaves, through its ResizeObserver
+  renderThemes()
+}
+
+function setBotsMode(next) {
+  if (!BOTS_MODES.includes(next) || next === botsMode) return
+  botsMode = next
+  try {
+    if (botsMode === 'rooms') localStorage.removeItem(BOTS_KEY)
+    else localStorage.setItem(BOTS_KEY, botsMode)
+  } catch {
+    // kept for this session only
+  }
+  // desks move between bot rooms and their projects: everyone takes their place afresh
+  placeAfresh()
+  forgetSlots()
+  renderThemes()
+  renderDetail()
+  hideCard()
+  fetchOffice().catch(() => {
+    // the next poll tries again
+  })
+}
+
+// The stay choices, one button each, made once from the list in walking.js.
+const stayBox = document.getElementById('desk-stay')
+stayBox?.replaceChildren(
+  ...DESK_STAYS.map((stay) => {
+    const button = el('button', '', deskStayLabel(stay))
+    button.type = 'button'
+    button.dataset.stay = String(stay)
+    button.addEventListener('click', () => setDeskStay(stay))
+    return button
+  })
+)
+
+/** The header and the Settings card as the choices stand now. */
 function renderThemes() {
   for (const button of document.querySelectorAll('#themes button')) {
     button.setAttribute('aria-pressed', String(button.dataset.layout === layoutTheme))
   }
-  const darkButton = document.querySelector('#dark-toggle button')
-  if (darkButton) {
-    darkButton.setAttribute('aria-pressed', String(dark))
-    darkButton.textContent = dark ? '☾' : '☀'
-    darkButton.setAttribute('aria-label', dark ? 'Use light appearance' : 'Use dark appearance')
-    darkButton.setAttribute('title', dark ? 'Use light appearance' : 'Use dark appearance')
+  for (const button of document.querySelectorAll('#appearance button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.appearance === appearance))
+    if (button.dataset.appearance === 'orca') {
+      const hint = `Follow Orca's appearance (${orcaDark ? 'dark' : 'light'} now)`
+      button.setAttribute('title', hint)
+      button.setAttribute('aria-label', hint)
+    }
   }
-  const sleepingBox = document.getElementById('hide-sleeping')
-  if (sleepingBox) {
-    // Brick only ever seats agents at work, so there is nothing to hide there
-    sleepingBox.hidden = !loft()
-    const button = sleepingBox.querySelector('button')
-    const hint = hideSleeping ? 'Desks with no agent are hidden. Click to show them.' : 'Hide desks with no agent, as Orca hides sleeping workspaces.'
-    button?.setAttribute('aria-pressed', String(hideSleeping))
-    button?.setAttribute('title', hint)
+  const stats = document.getElementById('stats')
+  if (stats) stats.hidden = !showStats
+  document.getElementById('show-stats')?.setAttribute('aria-checked', String(showStats))
+  for (const button of document.querySelectorAll('#bots-mode button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.bots === botsMode))
   }
-  const stayButton = document.querySelector('#desk-stay button')
-  if (stayButton) {
-    const label = deskStayLabel(deskStay)
-    const hint =
-      deskStay > 0
-        ? `A finished agent stays at its desk for ${label} before its break. Click to change.`
-        : 'A finished agent leaves its desk for its break at once. Click to change.'
-    stayButton.textContent = `⏱ ${label}`
-    stayButton.setAttribute('aria-label', hint)
-    stayButton.setAttribute('title', hint)
+  const botsNote = document.getElementById('bots-note')
+  if (botsNote) botsNote.textContent = BOTS_NOTES[botsMode]
+  renderBotAgents()
+  for (const button of stayBox?.querySelectorAll('button') ?? []) {
+    button.setAttribute('aria-pressed', String(Number(button.dataset.stay) === deskStay))
+  }
+  const sleepingSwitch = document.getElementById('hide-sleeping')
+  if (sleepingSwitch) {
+    // Brick and Compact only ever seat agents at work, so there is nothing to hide there
+    sleepingSwitch.disabled = !loft()
+    sleepingSwitch.setAttribute('aria-checked', String(hideSleeping))
+  }
+  const sleepingNote = document.getElementById('sleeping-note')
+  if (sleepingNote) {
+    sleepingNote.textContent = loft()
+      ? 'Leave out desks with no agent, as Orca hides sleeping workspaces.'
+      : 'Loft only: Brick and Compact show only agents at work.'
   }
 }
 
-// The coordinator control: shown only when Orca names bots, listing them by name.
-const coordinatorBox = document.getElementById('coordinator')
-const coordinatorSelect = coordinatorBox?.querySelector('select')
+// In Agents, one switch per bot in Settings, made from every bot desk the worker sent, the ones
+// turned off too, so a bot can come back. Rebuilt only when the bots change, so a poll never takes
+// the focus from a switch.
+const botAgentsBox = document.getElementById('bot-agents')
+let botAgentsSig = null
+
+function renderBotAgents() {
+  if (!botAgentsBox) return
+  botAgentsBox.hidden = botsMode !== 'agents'
+  const desks = botsMode === 'agents' ? (received?.floors ?? []).flatMap((f) => f.desks.filter((d) => d.botHome)) : []
+  const list = desks.map((d) => [d.id, d.host ? `${d.name} on ${d.host}` : d.name])
+  const sig = JSON.stringify(list)
+  if (sig !== botAgentsSig) {
+    botAgentsSig = sig
+    botAgentsBox.replaceChildren(
+      ...(list.length
+        ? list.map(([id, name]) => {
+            const row = el('div', 'row')
+            const label = el('span', '', name)
+            label.id = `bot-agent-${CSS.escape(id)}`
+            const button = el('button', 'switch')
+            button.type = 'button'
+            button.setAttribute('role', 'switch')
+            button.setAttribute('aria-labelledby', label.id)
+            button.dataset.bot = id
+            button.addEventListener('click', () => setBotShown(id, hiddenBots.has(id)))
+            row.append(label, button)
+            return row
+          })
+        : [el('span', 'note', 'Bots are listed here while one of them has a chat open.')])
+    )
+  }
+  for (const button of botAgentsBox.querySelectorAll('button[data-bot]')) {
+    button.setAttribute('aria-checked', String(!hiddenBots.has(button.dataset.bot)))
+  }
+}
+
+function setBotShown(id, show) {
+  if (show) hiddenBots.delete(id)
+  else hiddenBots.add(id)
+  try {
+    if (hiddenBots.size) localStorage.setItem(HIDDEN_BOTS_KEY, JSON.stringify([...hiddenBots]))
+    else localStorage.removeItem(HIDDEN_BOTS_KEY)
+  } catch {
+    // kept for this session only
+  }
+  // the bots' office closes up or opens out, as with Hide sleeping
+  forgetSlots()
+  if (received) apply(received)
+  else renderBotAgents()
+}
+
+// The coordinator pick in Settings, listing Orca's bots by name; with none it waits, disabled.
+const coordinatorSelect = document.getElementById('coordinator')
 let coordinatorSig = null
 
 function renderCoordinator() {
-  if (!coordinatorBox || !coordinatorSelect) return
-  const bots = snapshot?.bots ?? []
-  coordinatorBox.hidden = bots.length === 0
-  const label = document.getElementById('coordinator-label')
-  if (label) label.hidden = bots.length === 0
-  const options = [['', 'None'], ...bots.map((b) => [b.id, b.host ? `${b.name} on ${b.host}` : b.name])]
+  if (!coordinatorSelect) return
+  const bots = botsMode === 'rooms' ? snapshot?.bots ?? [] : []
+  coordinatorSelect.disabled = bots.length === 0
+  const none = { rooms: 'No bots yet', agents: 'Bots as agents', hidden: 'Bots hidden' }[botsMode]
+  const options = bots.length === 0 ? [['', none]] : [['', 'None'], ...bots.map((b) => [b.id, b.host ? `${b.name} on ${b.host}` : b.name])]
   const sig = JSON.stringify(options)
   if (sig !== coordinatorSig) {
     coordinatorSig = sig
@@ -2395,15 +2685,40 @@ coordinatorSelect?.addEventListener('change', () => {
 })
 
 for (const button of document.querySelectorAll('#themes button')) button.addEventListener('click', () => setLayout(button.dataset.layout))
-document.querySelector('#dark-toggle button')?.addEventListener('click', () => setDark(!dark))
-document.querySelector('#desk-stay button')?.addEventListener('click', () => setDeskStay(nextDeskStay(deskStay)))
-document.querySelector('#hide-sleeping button')?.addEventListener('click', () => setHideSleeping(!hideSleeping))
+for (const button of document.querySelectorAll('#appearance button')) button.addEventListener('click', () => setAppearance(button.dataset.appearance))
+// Orca has already swapped the class on <html> when it tells the panel its look changed.
+globalThis.orca?.on?.('theme', (theme) => {
+  orcaDark = theme?.colorScheme === 'dark'
+  showAppearance()
+})
+document.getElementById('hide-sleeping')?.addEventListener('click', () => setHideSleeping(!hideSleeping))
+document.getElementById('show-stats')?.addEventListener('click', () => setShowStats(!showStats))
+for (const button of document.querySelectorAll('#bots-mode button')) button.addEventListener('click', () => setBotsMode(button.dataset.bots))
 renderThemes()
+
+// The Settings card opens under its button; the popover attribute closes it on Esc and on a click
+// outside.
+const settingsCard = document.getElementById('settings')
+const settingsButton = document.getElementById('settings-button')
+settingsCard?.addEventListener('beforetoggle', (event) => {
+  if (event.newState !== 'open') return
+  const below = settingsButton?.getBoundingClientRect().bottom ?? 36
+  settingsCard.style.setProperty('--settings-top', `${Math.round(below + 4)}px`)
+})
+settingsCard?.addEventListener('toggle', (event) => settingsButton?.setAttribute('aria-expanded', String(event.newState === 'open')))
+
+/** Asks the worker for the office as the viewer wants it, and draws it. */
+async function fetchOffice() {
+  const bots = botsMode
+  const next = await orca.plugin.request('office.snapshot', { bots }, { timeoutMs: 15000 })
+  // an answer asked for before Show bots changed is the wrong office; the right one is on its way
+  if (bots === botsMode) apply(next)
+}
 
 async function poll() {
   if (document.visibilityState !== 'hidden') {
     try {
-      apply(await orca.plugin.request('office.snapshot', undefined, { timeoutMs: 15000 }))
+      await fetchOffice()
     } catch (error) {
       if (layout.seats.length === 0) showMessage(`The worker did not answer: ${error?.message ?? error}`)
     }
@@ -2419,6 +2734,8 @@ setInterval(() => {
   stepVisitors()
   stepPalu()
   stepChief()
+  syncCompact()
+  if (layout.compact) settle(compactAnim, Date.now(), tweenMs)
   if (snapshot) scenePrimed = true
   draw()
   refreshCard()

@@ -77,6 +77,16 @@ test('a team of three or fewer gets half an island, and two such teams share a r
   assert.ok(layout.seats.filter((s: any) => s.room.name !== 'big').every((s: any) => s.front), 'a half island seats its team facing their screens')
 })
 
+test('a team that asks for a room of its own gets one, first, and never shares it', () => {
+  const snap = office({ s1: [desk('s1', 1)], s2: [desk('s2', 1)], '[Bots]': [desk('[Bots]', 1)] })
+  snap.floors = snap.floors.map((f) => (f.repo === '[Bots]' ? { ...f, ownRoom: true } : f))
+  const layout = layoutLoft(snap, 330 * 3, 3, helpers)
+  assert.equal(layout.rooms.length, 2)
+  assert.deepEqual(layout.rooms[0].islands.map((i: any) => i.half), [true])
+  assert.equal(layout.rooms[0].name, '[Bots]', 'the [Bots] office is the first room')
+  assert.equal(layout.rooms[1].islands.length, 2, 'the two small teams still share theirs')
+})
+
 test('a sleeping worktree keeps its desk, empty, with its nameplate', () => {
   const layout = layoutLoft(office({ t: [desk('t', 1), desk('t', 2, null, true)] }), 330 * 3, 3, helpers)
   const cells = layout.rooms[0].islands[0].cells

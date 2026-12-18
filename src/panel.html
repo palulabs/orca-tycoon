@@ -40,96 +40,189 @@
         --panel-popover-foreground: #e8e6f0;
       }
       header {
+        margin-bottom: 8px;
+      }
+      /* One row: the title, then the two looks you switch often and the settings button. */
+      .bar {
         display: flex;
         flex-wrap: wrap;
-        align-items: baseline;
+        align-items: center;
         justify-content: space-between;
-        gap: 2px 8px;
-        margin-bottom: 8px;
+        gap: 4px 8px;
       }
       h1 {
         margin: 0;
         font-size: 14px;
         letter-spacing: 0.04em;
+        white-space: nowrap;
       }
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        margin-left: auto;
+      }
+      /* The status line takes a row of its own, and can be turned off in Settings. */
       .stats {
+        margin-top: 2px;
         color: var(--panel-muted, var(--orca-muted-foreground, #9a97a8));
       }
-      /* Layout and appearance are separate controls. */
-      .themes {
+      .stats[hidden] {
+        display: none;
+      }
+      /* A row of choices, one pressed: Layout, Appearance and the settings that pick one value. */
+      .seg {
         display: inline-flex;
-        margin-left: 6px;
         border: 2px solid var(--panel-border, var(--orca-muted, #3a3650));
       }
-      .themes button {
-        padding: 1px 8px;
+      .seg button,
+      .icon-button {
+        height: 22px;
+        padding: 0 5px;
         background: transparent;
         color: var(--panel-muted, var(--orca-muted-foreground, #9a97a8));
         border: 0;
         font: inherit;
+        line-height: 1;
+        white-space: nowrap;
         cursor: pointer;
       }
-      .themes button[aria-pressed='true'] {
+      .seg button[aria-pressed='true'] {
         background: var(--panel-border, var(--orca-muted, #3a3650));
         color: var(--panel-foreground, var(--orca-foreground, #e8e6f0));
         font-weight: 600;
       }
-      .themes button:focus-visible {
+      .seg.icons button,
+      .icon-button {
+        width: 22px;
+        padding: 0;
+        font-size: 14px;
+      }
+      /* The settings button: a pixel gear in the text colour, so it reads as a control at a glance. */
+      .icon-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--panel-foreground, var(--orca-foreground, #e8e6f0));
+        border: 2px solid var(--panel-border, var(--orca-muted, #3a3650));
+        box-sizing: content-box;
+      }
+      .icon-button:hover {
+        border-color: var(--panel-primary, var(--orca-primary, #8e86ff));
+        color: var(--panel-primary, var(--orca-primary, #8e86ff));
+      }
+      .icon-button[aria-expanded='true'] {
+        background: var(--panel-border, var(--orca-muted, #3a3650));
+        color: var(--panel-foreground, var(--orca-foreground, #e8e6f0));
+      }
+      .seg button:focus-visible,
+      .icon-button:focus-visible,
+      .switch:focus-visible,
+      .pick:focus-visible {
         outline: 2px solid var(--panel-primary, var(--orca-primary, #8e86ff));
         outline-offset: -2px;
       }
-      /* The Christmas switch, beside the looks, only in season. */
-      .themes.festive {
-        margin-left: 6px;
+      /* Settings: a card under the settings button, over the office. Closes on Esc or a click
+         outside it (the popover attribute does that). */
+      #settings {
+        position: fixed;
+        inset: auto;
+        top: var(--settings-top, 40px);
+        right: var(--pad);
+        margin: 0;
+        width: min(320px, calc(100vw - 2 * var(--pad)));
+        max-height: calc(100vh - var(--settings-top, 40px) - var(--pad));
+        overflow: auto;
+        padding: 6px 10px 10px;
+        background: var(--panel-popover, var(--orca-popover, #221f30));
+        color: var(--panel-popover-foreground, var(--orca-popover-foreground, inherit));
+        border: 2px solid var(--panel-border, var(--orca-muted, #3a3650));
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+        font: inherit;
       }
-      /* The appearance switch mirrors the compact Christmas button. */
-      .themes.icon-toggle {
-        margin-left: 2px;
+      #settings h2 {
+        margin: 10px 0 4px;
+        font-size: 11px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--panel-muted, var(--orca-muted-foreground, #9a97a8));
       }
-      .themes.icon-toggle button {
-        width: 26px;
-        min-width: 26px;
-        height: 22px;
+      #settings .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px 10px;
+        padding: 4px 0;
+      }
+      #settings .row[hidden],
+      #settings section[hidden] {
+        display: none;
+      }
+      /* In Agents, one switch per bot, set in under Show bots. */
+      #settings .bot-agents {
+        margin: 0 0 4px 12px;
+        padding-left: 8px;
+        border-left: 2px solid var(--panel-border, var(--orca-muted, #3a3650));
+      }
+      #settings .bot-agents[hidden] {
+        display: none;
+      }
+      #settings .note {
+        flex-basis: 100%;
+        color: var(--panel-muted, var(--orca-muted-foreground, #9a97a8));
+        font-size: 11px;
+      }
+      /* An on/off setting: a little pixel switch. */
+      .switch {
+        position: relative;
+        width: 34px;
+        height: 18px;
         padding: 0;
-        font-size: 14px;
-        line-height: 1;
+        background: transparent;
+        border: 2px solid var(--panel-border, var(--orca-muted, #3a3650));
+        cursor: pointer;
       }
-      /* How long a finished agent stays at its desk: one button that cycles the choices. */
-      .themes.stay {
-        margin-left: 2px;
+      .switch::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 10px;
+        height: 10px;
+        background: var(--panel-muted, var(--orca-muted-foreground, #9a97a8));
       }
-      .themes.stay button {
+      .switch[aria-checked='true'] {
+        background: var(--panel-primary, var(--orca-primary, #8e86ff));
+        border-color: var(--panel-primary, var(--orca-primary, #8e86ff));
+      }
+      .switch[aria-checked='true']::after {
+        left: auto;
+        right: 2px;
+        background: var(--panel-popover, var(--orca-popover, #fffdf8));
+      }
+      .switch:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      /* The coordinator pick: a plain select dressed like the buttons. */
+      .pick {
         height: 22px;
-        padding: 0 6px;
-        line-height: 1;
-        white-space: nowrap;
-      }
-      /* The coordinator pick: a plain select dressed like the buttons beside it. */
-      .themes.pick select {
-        height: 22px;
-        max-width: 160px;
+        max-width: 180px;
         padding: 0 4px;
         background: transparent;
         color: var(--panel-foreground, var(--orca-foreground, #e8e6f0));
-        border: 0;
+        border: 2px solid var(--panel-border, var(--orca-muted, #3a3650));
         font: inherit;
         cursor: pointer;
       }
-      .themes.pick select:focus-visible {
-        outline: 2px solid var(--panel-primary, var(--orca-primary, #8e86ff));
-        outline-offset: -2px;
+      .pick:disabled {
+        color: var(--panel-muted, var(--orca-muted-foreground, #9a97a8));
+        cursor: default;
       }
-      .themes.pick option {
+      .pick option {
         background: var(--panel-popover, var(--orca-popover, #221f30));
         color: var(--panel-popover-foreground, var(--orca-popover-foreground, inherit));
-      }
-      .control-label {
-        color: var(--panel-muted, var(--orca-muted-foreground, #9a97a8));
-        align-self: center;
-        margin-left: 6px;
-      }
-      .themes[hidden] {
-        display: none;
       }
       /* Takes whatever the header leaves; the office is laid out to fill it, and only an office
          too crowded to fit at the smallest scale scrolls. */
@@ -191,6 +284,21 @@
         color: var(--panel-muted, var(--orca-muted-foreground, #9a97a8));
         cursor: default;
       }
+      /* Who is out a row's door in Compact: one line each, a click picks them. */
+      #detail .who {
+        display: block;
+        width: 100%;
+        padding: 1px 0;
+        background: none;
+        border: 0;
+        color: var(--panel-popover-foreground, var(--orca-popover-foreground, inherit));
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      #detail .who:hover {
+        color: var(--panel-primary, var(--orca-primary, #8e86ff));
+      }
       #detail .note {
         color: var(--panel-muted, var(--orca-muted-foreground, #9a97a8));
       }
@@ -224,32 +332,73 @@
   </head>
   <body>
     <header>
-      <h1>OFFICE TYCOON</h1>
-      <span class="stats" id="stats"></span>
-      <span class="control-label">Layout</span>
-      <div class="themes" id="themes" role="group" aria-label="Layout">
-        <button type="button" data-layout="brick">Brick</button>
-        <button type="button" data-layout="loft">Loft</button>
+      <div class="bar">
+        <h1>OFFICE TYCOON</h1>
+        <div class="controls">
+          <div class="seg" id="themes" role="group" aria-label="Layout">
+            <button type="button" data-layout="brick" title="Brick: the office from straight above">Brick</button>
+            <button type="button" data-layout="loft" title="Loft: the office from the front, like a doll's house">Loft</button>
+            <button type="button" data-layout="compact" title="Compact: a pixel list, a row per project, who is not at work out the door">Compact</button>
+          </div>
+          <div class="seg icons" id="appearance" role="group" aria-label="Appearance">
+            <button type="button" data-appearance="orca" aria-label="Follow Orca's appearance">◐</button>
+            <button type="button" data-appearance="light" aria-label="Always light" title="Always light">☀</button>
+            <button type="button" data-appearance="dark" aria-label="Always dark" title="Always dark">☾</button>
+          </div>
+          <button type="button" class="icon-button" id="settings-button" popovertarget="settings" aria-label="Settings" title="Settings" aria-expanded="false"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" fill-rule="evenodd" d="M4 2h6v2h2v6h-2v2h-6v-2h-2v-6h2zM5 0h4v2h-4zM5 12h4v2h-4zM0 5h2v4h-2zM12 5h2v4h-2zM1 1h3v3h-3zM10 1h3v3h-3zM1 10h3v3h-3zM10 10h3v3h-3zM5 5h4v4h-4z"/></svg></button>
+        </div>
       </div>
-      <div class="themes icon-toggle" id="dark-toggle" role="group" aria-label="Appearance">
-        <button type="button" aria-pressed="false" aria-label="Use dark appearance" title="Use dark appearance">☀</button>
-      </div>
-      <div class="themes stay" id="desk-stay" role="group" aria-label="Desk stay after finishing">
-        <button type="button">⏱ 1m</button>
-      </div>
-      <div class="themes stay" id="hide-sleeping" role="group" aria-label="Sleeping desks">
-        <button type="button" aria-pressed="false">Hide sleeping</button>
-      </div>
-      <span class="control-label" id="coordinator-label" hidden>Coordinator</span>
-      <div class="themes pick" id="coordinator" hidden>
-        <select aria-label="Coordinator: the bot that gets its own room and walks the floor" title="The bot that gets its own room and walks the floor">
-          <option value="">None</option>
-        </select>
-      </div>
-      <div class="themes festive" id="christmas" hidden>
-        <button type="button" aria-pressed="false" title="Christmas decorations">🎄</button>
-      </div>
+      <div class="stats" id="stats"></div>
     </header>
+    <div id="settings" popover role="dialog" aria-label="Office settings">
+      <section>
+        <h2>Header</h2>
+        <div class="row">
+          <span id="stats-label">Status line</span>
+          <button type="button" class="switch" id="show-stats" role="switch" aria-checked="true" aria-labelledby="stats-label"></button>
+          <span class="note">Teams, staff, who is busy and who needs you, on a line under the title.</span>
+        </div>
+      </section>
+      <section>
+        <h2>Staff</h2>
+        <div class="row">
+          <span id="stay-label">Stay at desk when done</span>
+          <div class="seg" id="desk-stay" role="group" aria-labelledby="stay-label"></div>
+          <span class="note">How long a finished agent waits at its desk before its break.</span>
+        </div>
+        <div class="row">
+          <span id="sleeping-label">Hide sleeping desks</span>
+          <button type="button" class="switch" id="hide-sleeping" role="switch" aria-checked="false" aria-labelledby="sleeping-label"></button>
+          <span class="note" id="sleeping-note">Leave out desks with no agent, as Orca hides sleeping workspaces.</span>
+        </div>
+      </section>
+      <section>
+        <h2>Bots</h2>
+        <div class="row">
+          <span id="bots-label">Show bots</span>
+          <div class="seg" id="bots-mode" role="group" aria-labelledby="bots-label">
+            <button type="button" data-bots="rooms">Rooms</button>
+            <button type="button" data-bots="agents">Agents</button>
+            <button type="button" data-bots="hidden">Hidden</button>
+          </div>
+          <span class="note" id="bots-note"></span>
+        </div>
+        <div class="bot-agents" id="bot-agents" role="group" aria-label="Bots shown as agents" hidden></div>
+        <div class="row">
+          <label for="coordinator">Coordinator</label>
+          <select class="pick" id="coordinator"></select>
+          <span class="note" id="coordinator-note">The bot that gets a room of its own and walks the floor.</span>
+        </div>
+      </section>
+      <section id="season" hidden>
+        <h2>Season</h2>
+        <div class="row">
+          <span id="christmas-label">Christmas decorations</span>
+          <button type="button" class="switch" id="christmas" role="switch" aria-checked="true" aria-labelledby="christmas-label"></button>
+          <span class="note">Shown from 15 November through 1 January.</span>
+        </div>
+      </section>
+    </div>
     <div class="empty" id="message" hidden></div>
     <main id="office">
       <div id="floor"><canvas id="plan"></canvas></div>

@@ -353,29 +353,46 @@ const worktreesOf = (raw: unknown): Row[] => {
 }
 
 /**
+ * How the office shows Orca's bots: `rooms`, each bot in a room of its own with the desks it runs;
+ * `agents`, each bot an ordinary agent at a desk in the `[Bots]` office; `hidden`, no bots. Out of
+ * `rooms` the desks a bot runs stay with their projects.
+ */
+export type BotsMode = 'rooms' | 'agents' | 'hidden'
+export const BOTS_MODES: BotsMode[] = ['rooms', 'agents', 'hidden']
+/** The office the bots share in `agents`; brackets keep it apart from a project called Bots. */
+export const BOTS_OFFICE = '[Bots]'
+/** The mode a panel asked for; anything else is `rooms`. */
+export const botsModeOf = (asked: unknown): BotsMode => (BOTS_MODES.includes(asked as BotsMode) ? (asked as BotsMode) : 'rooms')
+export type SnapshotOptions = { bots?: BotsMode }
+
+/**
  * The office from this machine's `worktree ps` answer and each paired server's. A server's desks
  * join the team of their project like any other, their ids prefixed with the server so a desk
  * there never collides with one here, and they carry the selector "Open in Orca" goes through.
  *
  * Bots take their own place. A bot's home folder (`botHome`) is the bot itself, never a desk, and
  * every workspace that names a bot (`bot`) leaves its project for that bot's desks. An Orca that
- * sends neither draws the office it always did.
+ * sends neither draws the office it always did, and so does `bots: 'hidden'`. With `bots: 'agents'`
+ * each bot's home is an ordinary desk in the `[Bots]` office, its chats ordinary agents there.
  */
-export function toSnapshot(raw: unknown, at: number, servers: ServerAnswer[] = []): OfficeSnapshot {
+export function toSnapshot(raw: unknown, at: number, servers: ServerAnswer[] = [], options: SnapshotOptions = {}): OfficeSnapshot {
   type Placed = { w: Row; environment: string | null }
   const all: Placed[] = [
     ...worktreesOf(raw).map((w) => ({ w, environment: null })),
     ...servers.flatMap((s) => worktreesOf(s.raw).map((w) => ({ w, environment: s.environment })))
   ]
   const idOf = (id: string | null, environment: string | null) => (id && environment ? `${environment}|${id}` : id)
-  const repoOf = (w: Row) => str(w.repo) ?? 'Other'
+  const mode = botsModeOf(options.bots)
+  const isHome = (w: Row) => w.botHome === true
+  const repoOf = (w: Row) => (mode === 'agents' && isHome(w) ? BOTS_OFFICE : str(w.repo) ?? 'Other')
   const busy = (w: Row) => Array.isArray(w.agents) && w.agents.length > 0
   const hostOf = ({ w, environment }: Placed) => (environment ? str((w.environment as Row | null)?.name) ?? environment : null)
   const open = all.filter(({ w }) => w.isArchived !== true)
-  const homes = open.filter(({ w }) => w.botHome === true && str(w.bot))
-  // a bot's home is never a desk, even one that does not say which bot it is
-  const rest = open.filter(({ w }) => w.botHome !== true)
-  const owners = botOwners(all)
+  const homes = mode === 'rooms' ? open.filter(({ w }) => isHome(w) && str(w.bot)) : []
+  // a bot's home is never a desk, but as an agent; one that does not say which bot it is, never
+  const rest = open.filter(({ w }) => !isHome(w) || (mode === 'agents' && str(w.bot)))
+  const envOf = new Map(all.map(({ w, environment }) => [w, environment]))
+  const owners = mode === 'rooms' ? botOwners(all) : new Map<Row, Owner>()
   const botOf = (placed: Placed) => owners.get(placed.w) ?? null
   const botDesks = rest.filter((placed) => botOf(placed))
   const projectDesks = rest.filter((placed) => !botOf(placed))
@@ -390,9 +407,11 @@ export function toSnapshot(raw: unknown, at: number, servers: ServerAnswer[] = [
   const seen = new Map<string, number>()
   const seenAll = new Map<string, number>()
   // a bot's desks sit apart from their project's team, so they are told apart among the bot's own
+  // and bots seated as agents by their Orca, so two of one name on two servers keep their names
   const nameKey = (w: Row) => {
     const owner = owners.get(w)
-    return `${owner ? `\u0000bot|${owner.environment ?? ''}|${owner.name}|` : ''}${repoOf(w)}\n${nameOf(w).toLowerCase()}`
+    const home = mode === 'agents' && isHome(w) ? `\u0000home|${envOf.get(w) ?? ''}|` : ''
+    return `${owner ? `\u0000bot|${owner.environment ?? ''}|${owner.name}|` : ''}${home}${repoOf(w)}\n${nameOf(w).toLowerCase()}`
   }
   for (const { w } of [...live, ...botDesks]) {
     const key = nameKey(w)
@@ -434,7 +453,8 @@ export function toSnapshot(raw: unknown, at: number, servers: ServerAnswer[] = [
       staff: agents.map((row) => toStaff(row, name, generic)),
       bot,
       org: null,
-      automation: w.automationCreated === true ? { name: str(w.automationName) } : null
+      automation: w.automationCreated === true ? { name: str(w.automationName) } : null,
+      ...(mode === 'agents' && isHome(w) ? { botHome: true } : {})
     }
   }
   const floors = new Map<string, Desk[]>()
@@ -445,7 +465,7 @@ export function toSnapshot(raw: unknown, at: number, servers: ServerAnswer[] = [
   }
   const out: Floor[] = [...floors.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([repo, desks]) => ({ repo, desks }))
+    .map(([repo, desks]): Floor => (repo === BOTS_OFFICE && mode === 'agents' ? { repo, desks, ownRoom: true } : { repo, desks }))
 
   // the bots: every home, then whoever a desk names without a home in the rows
   const bots = new Map<string, Bot>()
@@ -681,21 +701,23 @@ export async function switchTo(
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
-  let last: OfficeSnapshot = { at: 0, floors: [], bots: [], error: null }
+  // the last office for each way of showing bots, so a failed read never answers with another
+  const last = new Map<BotsMode, OfficeSnapshot>()
   let environments: string[] = []
-  orca.panels.handle('office.snapshot', async () => {
+  orca.panels.handle('office.snapshot', async (input) => {
+    const bots = botsModeOf(input?.bots)
     try {
       const { local, servers } = await readAllHosts(runCli, (environment, error) =>
         orca.log(`worktree ps on ${environment} failed: ${error instanceof Error ? error.message : String(error)}`)
       )
       environments = pairedEnvironments(local)
-      last = toSnapshot(local, Date.now(), servers)
+      last.set(bots, toSnapshot(local, Date.now(), servers, { bots }))
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       orca.log(`worktree ps failed: ${message}`)
-      last = { ...last, error: message }
+      last.set(bots, { ...(last.get(bots) ?? { at: 0, floors: [], bots: [], error: null }), error: message })
     }
-    return last
+    return last.get(bots)!
   })
   orca.panels.handle('office.switch', async (input) => {
     const outcome = await switchTo(input, runCli, environments)
