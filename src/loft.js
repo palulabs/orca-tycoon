@@ -188,10 +188,12 @@ export function layoutLoft(snapshot, cssW, scale, helpers, targetH = null, bots 
     .filter((bot) => bot !== coordBot || bot.desks.length)
     .map((bot) => teamOf({ repo: bot.name, desks: bot.desks }, `\u0000bot|${bot.id}`, bot, bot !== coordBot))
 
-  // Rooms: a bot's first, one each; then a big team has one to itself; small teams pair up.
+  // Rooms: a bot's first, one each, and a team that asks for a room of its own (the [Bots] office);
+  // then a big team has one to itself; small teams pair up.
   const roomPlans = botTeams.map((t) => [t])
+  for (const team of teams) if (team.floor.ownRoom) roomPlans.push([team])
   const small = []
-  for (const team of teams) (team.half ? small : roomPlans).push([team])
+  for (const team of teams) if (!team.floor.ownRoom) (team.half ? small : roomPlans).push([team])
   for (let i = 0; i < small.length; i += 2) roomPlans.push(small.slice(i, i + 2).map((t) => t[0]))
   const contentH = (plan) => plan.reduce((n, t) => n + t.h, 0)
 

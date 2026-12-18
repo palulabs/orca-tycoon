@@ -74,7 +74,7 @@ on your `PATH`.
   A bot comes in while its own chat is open in Orca or one of its desks has an agent at work. A
   bot with no desks on the floor sits at a little desk of its own in the middle of its room, its terminal
   facing you.
-- **One bot can be the coordinator.** Pick it with the Coordinator control in the header; the
+- **One bot can be the coordinator.** Pick it under Coordinator in Settings (⚙); the
   panel remembers it. In the loft the coordinator gets a room of its own at the right end of the
   hangout, closed off from the lounge by a curtain, with a big desk, the floor map on a stand, two
   stools for visitors and two plants; its only way in is a gap in the back curtain, onto the office
@@ -89,17 +89,14 @@ on your `PATH`.
 
 ![Bots in the Loft: Chief of Stack, the coordinator, stops at a desk on its round to ask how DAT-11 is doing, Release notes and Triage sit at desks of their own at the heads of their islands, and the coordinator's room with its floor map stands at the right end of the hangout](docs/bots.png)
 
-A status line along the top counts teams, bots, staff, busy agents and how many need you. A bot
-that waits for you counts among those who need you.
+A status line under the title counts teams, bots, staff, busy agents and how many need you. A bot
+that waits for you counts among those who need you. Turn it off under Status line in Settings
+and the office takes the room.
 
 ## Two layouts, two appearances
 
-The Layout control picks the floor plan and the panel remembers it. The separate Appearance
-control toggles Dark for any layout. The office opens in the Loft with Dark off. The ⏱ button sets
-how long an agent that just finished stays at its desk before its break. Hide sleeping, as in
-Orca's sidebar filter, leaves out the desks with no agent, such as a bot's `main` checkouts, and
-the rooms close up; it is off at first and the panel remembers it. Brick only ever seats agents
-at work, so the button shows in the Loft.
+The header keeps the two controls you switch often, Layout and Appearance, beside the ⚙ button,
+and the panel remembers both. The office opens in the Loft, light or dark as Orca is.
 
 - **Loft** shows the office from the front and above, like a doll's house with its front wall
   taken off. It is set up like a real office in an old concrete hall: a double-height window onto
@@ -107,8 +104,26 @@ at work, so the button shows in the Loft.
 - **Brick** is the flat office seen from straight above, as in the screenshot below and the
   pictures further down.
 - **Dark** is an appearance attribute rather than a layout. It adds the low-light, low-saturation
-  treatment to Brick or Loft while keeping status colors readable. Use the compact moon/sun button
-  beside the layout switch.
+  treatment to Brick or Loft while keeping status colors readable. The Appearance control has three
+  choices: ◐ follows Orca's own appearance and turns dark or light the moment Orca does, ☀ and ☾
+  keep one look whatever Orca shows. ◐ is the start, and the panel remembers a look you keep.
+
+Everything else sits in Settings, a card that opens under ⚙ and closes on Esc or a click outside
+it:
+
+- **Status line**: the counts under the title, on at first.
+- **Stay at desk when done**: how long an agent that just finished stays at its desk before its
+  break, `0s` to `5m`, a minute at first.
+- **Hide sleeping desks**: as in Orca's sidebar filter, leaves out the desks with no agent, such
+  as a bot's `main` checkouts, and the rooms close up; off at first. Brick only ever seats agents
+  at work, so it applies in the Loft.
+- **Show bots**: Rooms at first, as described above. Agents makes every bot an ordinary agent at a
+  desk of its own in the `[Bots]` office, which keeps a room to itself, first on the floor; its
+  chats sit there like anyone's; a switch for each bot, under the choice, shows or hides it, and
+  the panel remembers. Hidden leaves the bots out. Out of Rooms, every desk a bot runs sits
+  with its project's team, as on an Orca without bots.
+- **Coordinator**: the bot that gets a room of its own, when Orca has bots and they have rooms.
+- **Christmas decorations**: in season only, see below.
 
 ![Brick: five teams at their desks on rugs, specialists on stools beside their agents, and a commons band in the middle with the lounge, coffee corner, foosball table, calling booths and Palú asleep in his bed](docs/brick.png)
 
@@ -126,12 +141,12 @@ round it taking turns to talk, never one alone.
 
 ## Christmas
 
-From 15 November through 1 January a 🎄 button sits beside the switch, and the office dresses up in
+From 15 November through 1 January Settings has a Christmas decorations switch, and the office dresses up in
 both looks: agents come in as Santa, an elf, a reindeer or the Grinch, Palú wears a Santa cap and a
 red nose, a big tree with presents stands in the commons or the hangout, the plants become little pines, and
 fairy lights and snow go up by the windows. In the loft a few desks and drawer blocks get a present
-too. It is on by default; press the button to turn it off, and the panel remembers. The rest of the
-year the button is gone and the office is plain.
+too. It is on by default; turn the switch off and the panel remembers. The rest of the year the
+switch is gone and the office is plain.
 
 ## Reading the monitors
 
