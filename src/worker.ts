@@ -4,9 +4,9 @@
 // its SSH targets; each paired Orca server (a cloud VM) answers only its own `--environment` call.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { accessSync, closeSync, constants, existsSync, openSync, readSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { win32 } from 'node:path'
+import { posix, win32 } from 'node:path'
 import type { Bot, Desk, Floor, OfficeSnapshot, Specialist, Staff, StaffState, SwitchOutcome } from './protocol'
 
 export function windowsCliPath(executable: string): string {
@@ -30,7 +30,52 @@ const CLI_TIMEOUT_MS = 8000
 // panel's 15 s wait for a snapshot
 const SERVER_TIMEOUT_MS = 5000
 
+/** What `linuxCliPath` needs to know about a file: whether it runs, and how it starts. */
+export type CliFiles = { isExecutable: (file: string) => boolean; firstLine: (file: string) => string }
+
+/**
+ * On Linux Orca installs its CLI as `orca-ide`, because `/usr/bin/orca` is GNOME's Orca screen
+ * reader. Orca puts its own CLI folder first on the worker's PATH, so `orca-ide` there wins; an
+ * `orca` comes next (someone may have linked it to `orca-ide`), unless it is the screen reader, a
+ * Python script that would start talking. With neither, `orca-ide`, so the error names it. A screen
+ * reader behind a shell wrapper (as on NixOS) reads as a shell script and is not caught; it only
+ * matters where no `orca-ide` is on PATH. Linux paths always, so the tests run anywhere.
+ */
+export function linuxCliPath(path: string | undefined, files: CliFiles): string {
+  const dirs = (path ?? '').split(':').filter(Boolean)
+  const found = (name: string) => dirs.map((dir) => posix.join(dir, name)).find((file) => files.isExecutable(file))
+  const ide = found('orca-ide')
+  if (ide) return ide
+  const orca = found('orca')
+  if (orca && !/^#!.*python/.test(files.firstLine(orca))) return orca
+  return 'orca-ide'
+}
+
+export const LINUX_FILES: CliFiles = {
+  isExecutable: (file) => {
+    try {
+      accessSync(file, constants.X_OK)
+      return statSync(file).isFile()
+    } catch {
+      return false
+    }
+  },
+  firstLine: (file) => {
+    let fd: number | null = null
+    try {
+      fd = openSync(file, 'r')
+      const head = Buffer.alloc(128)
+      return head.toString('utf8', 0, readSync(fd, head, 0, head.length, 0)).split('\n')[0]
+    } catch {
+      return ''
+    } finally {
+      if (fd !== null) closeSync(fd)
+    }
+  }
+}
+
 function cliPath(): string {
+  if (process.platform === 'linux') return linuxCliPath(process.env.PATH, LINUX_FILES)
   return CLI_CANDIDATES.find((p) => existsSync(p)) ?? 'orca'
 }
 

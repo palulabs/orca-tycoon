@@ -25,7 +25,8 @@ orca plugin open local.office-tycoon --panel office
 
 The worker looks for the Orca CLI beside the running Orca on Windows (`resources\bin\orca.exe`), at
 `/Applications/Orca.app/Contents/Resources/bin/orca` and `~/Applications/...` on macOS, then `orca`
-on your `PATH`.
+on your `PATH`. On Linux, where Orca installs its CLI as `orca-ide` because `/usr/bin/orca` is the
+GNOME screen reader, it takes `orca-ide` on your `PATH`, then an `orca` that is not the screen reader.
 
 ## Who works here
 

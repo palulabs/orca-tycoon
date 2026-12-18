@@ -14,9 +14,55 @@ import {
   switchTo,
   terminalSwitchArgs,
   toSnapshot,
+  LINUX_FILES,
+  linuxCliPath,
   windowsCliPath,
   worktreeActivateArgs
 } from './worker'
+
+test('on Linux the CLI is orca-ide on PATH, never the GNOME screen reader called orca', () => {
+  // files on this pretend machine: path -> first line, every one executable
+  const machine = (files: Record<string, string>) => ({
+    isExecutable: (file: string) => file in files,
+    firstLine: (file: string) => files[file] ?? ''
+  })
+  const reader = { '/usr/bin/orca': '#!/usr/bin/python3' }
+  const ide = { '/opt/Orca/resources/bin/orca-ide': '#!/usr/bin/env bash' }
+  const path = '/opt/Orca/resources/bin:/usr/local/bin:/usr/bin'
+  // Orca's own folder first on PATH, the screen reader installed too
+  assert.equal(linuxCliPath(path, machine({ ...reader, ...ide })), '/opt/Orca/resources/bin/orca-ide')
+  // orca-ide before orca, wherever each is on PATH
+  assert.equal(linuxCliPath('/usr/bin:/opt/Orca/resources/bin', machine({ '/usr/bin/orca': '#!/usr/bin/env bash', ...ide })), '/opt/Orca/resources/bin/orca-ide')
+  // the workaround from #32: orca linked to orca-ide, which reads as orca-ide's first line
+  assert.equal(linuxCliPath(path, machine({ '/usr/local/bin/orca': '#!/usr/bin/env bash', ...reader })), '/usr/local/bin/orca')
+  // only the screen reader, or nothing: name orca-ide, so the error says what is missing
+  assert.equal(linuxCliPath(path, machine(reader)), 'orca-ide')
+  assert.equal(linuxCliPath(undefined, machine({})), 'orca-ide')
+})
+
+test('on Linux real files are read: a Python orca is passed over, a script that is not runnable too', async () => {
+  // file modes and the PATH separator are POSIX's
+  if (process.platform === 'win32') return
+  const { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const root = mkdtempSync(join(tmpdir(), 'tycoon-cli-'))
+  try {
+    const usr = join(root, 'usr-bin')
+    const opt = join(root, 'opt-bin')
+    mkdirSync(usr)
+    mkdirSync(opt)
+    writeFileSync(join(usr, 'orca'), '#!/usr/bin/python3\nimport orca\n', { mode: 0o755 })
+    writeFileSync(join(opt, 'orca-ide'), '#!/usr/bin/env bash\n', { mode: 0o644 })
+    const path = `${usr}:${opt}`
+    // orca-ide is there but cannot run, and orca is the screen reader
+    assert.equal(linuxCliPath(path, LINUX_FILES), 'orca-ide')
+    chmodSync(join(opt, 'orca-ide'), 0o755)
+    assert.equal(linuxCliPath(path, LINUX_FILES), join(opt, 'orca-ide'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 test('uses the Windows CLI launcher and supplies its required environment', () => {
   assert.equal(windowsCliPath('C:\\Program Files\\Orca\\Orca.exe'), 'C:\\Program Files\\Orca\\resources\\bin\\orca.exe')
